@@ -340,3 +340,5 @@ Use those when referencing this work from the main 111 / book project.
 ## License / context
 
 Educational visualization project. Vortex math here is treated as a **numerological / geometric motif** (digital roots and doubling patterns), not as a claim about physics. Explore, plot, and extend freely.
+
+X: [@kinaar8340](https://x.com/kinaar8340)
