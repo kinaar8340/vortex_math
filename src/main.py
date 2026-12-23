@@ -42,6 +42,7 @@ from src.core import (
     FAMILY_37,
     FAMILY_111,
     PISANO_PRIMES,
+    SHORT_CYCLE_MODULI,
     SUGGESTED_MODULI,
     digital_root,
     doubling_orbit,
@@ -50,6 +51,7 @@ from src.core import (
     orbit_stats,
     pisano_resonance_rank,
     resonance_scan,
+    short_cycle_resonance_rank,
     resolve_moduli,
     step_radians_for,
     vortex_doubling_sequence,
@@ -163,6 +165,9 @@ def build_parser() -> argparse.ArgumentParser:
             "paired",
             "pisano",
             "digital_root",
+            "times3",
+            "times4",
+            "trinity",
         ],
         help="Angle/index → label mapping (paired = CRT digital_root × k%%m)",
     )
@@ -235,6 +240,15 @@ def build_parser() -> argparse.ArgumentParser:
             "Rank Fibonacci residues mod primes against doubling and digital-root "
             f"labels on the same orbits ({list(PISANO_PRIMES)}). "
             "Scores exNMI, uniformity, and progression under 9/π and p/π."
+        ),
+    )
+    p.add_argument(
+        "--short-cycle-scan",
+        action="store_true",
+        help=(
+            "Rank ×3, ×4, and the 3-6-9 axis against the 1-2-4-8-7-5 circuit "
+            f"on shared 9/π and m/π orbits ({list(SHORT_CYCLE_MODULI)}). "
+            "Scores exNMI and label progression."
         ),
     )
     p.add_argument(
@@ -358,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
             args.resonance_scan,
             args.metrics_sweep,
             args.pisano_scan,
+            args.short_cycle_scan,
         ]
     )
     if not actions:
@@ -584,6 +599,66 @@ def main(argv: list[str] | None = None) -> int:
                 f"Δex={r['nmi_excess_delta_vs_fixed']:+.4f}  "
                 f"prog={r['label_progression']:.3f}"
             )
+
+    def _print_short_cycle_table(rows: list[dict]) -> None:
+        print(
+            "\n[short-cycle-scan] ×3, ×4, and 3-6-9 against 1-2-4-8-7-5 "
+            f"on shared orbits  n={rows[0]['num_steps'] if rows else '—'}"
+        )
+        hdr = (
+            f"  {'m':>4}  {'mode':>12}  {'method':>13}  {'period':>6}  "
+            f"{'loop':>4}  {'unif':>5}  {'prog':>5}  "
+            f"{'exNMI':>7}  {'z':>6}  {'Δex':>7}  {'rk':>3}  {'rp':>3}"
+        )
+        print(hdr)
+        print("  " + "-" * (len(hdr) - 2))
+        for r in rows:
+            dex = r.get("nmi_excess_delta_vs_fixed", float("nan"))
+            print(
+                f"  {r['modulus']:>4}  {r['step_mode']:>12}  {r['method']:>13}  "
+                f"{r['period']:>6}  {r['loop_length']:>4}  "
+                f"{r['angular_uniformity']:>5.3f}  {r['label_progression']:>5.3f}  "
+                f"{r['nmi_excess']:>+7.4f}  {r['nmi_z']:>6.2f}  "
+                f"{dex:>+7.4f}  {r['rank_exNMI']:>3}  {r['rank_progression']:>3}"
+            )
+        print(
+            "  legend: period=tiled path length; loop=repeating tail "
+            "(shorter when ×b collapses); unif shared across methods of one orbit; "
+            "prog=label progression; exNMI=NMI−shuffle null; "
+            "rk=rank by exNMI; rp=rank by progression"
+        )
+
+        print("\n[short-cycle-scan] rank by progression within each orbit (1 = most orderly):")
+        seen: list[tuple[int, str]] = []
+        for r in rows:
+            key = (int(r["modulus"]), str(r["step_mode"]))
+            if key not in seen:
+                seen.append(key)
+        for m, mode in seen:
+            block = [r for r in rows if r["modulus"] == m and r["step_mode"] == mode]
+            block.sort(key=lambda r: r["rank_progression"])
+            print(f"  m={m}  {mode}")
+            for r in block:
+                print(
+                    f"    {r['rank_progression']}. {r['method']:<13}  "
+                    f"prog={r['label_progression']:.3f}  "
+                    f"exNMI={r['nmi_excess']:+.4f}  "
+                    f"period={r['period']}  loop={r['loop_length']}"
+                )
+
+        print("\n[short-cycle-scan] rank by exNMI within each m/π orbit:")
+        for m, mode in seen:
+            if mode != "m_over_pi":
+                continue
+            block = [r for r in rows if r["modulus"] == m and r["step_mode"] == mode]
+            block.sort(key=lambda r: r["rank_exNMI"])
+            print(f"  m={m}  {mode}")
+            for r in block:
+                print(
+                    f"    {r['rank_exNMI']}. {r['method']:<13}  "
+                    f"exNMI={r['nmi_excess']:+.4f}  z={r['nmi_z']:.2f}  "
+                    f"prog={r['label_progression']:.3f}  period={r['period']}"
+                )
 
     if args.orbit_stats and not (args.family_37 or args.resonance_scan):
         # Single-modulus both modes for a fair comparison
@@ -984,6 +1059,63 @@ def main(argv: list[str] | None = None) -> int:
             save_path=out_orbit,
         )
         print(f"[pisano-scan] shared orbit p=37 → {out_orbit}")
+        if args.show:
+            plt.show()
+        else:
+            plt.close(fig_o)
+
+    if args.short_cycle_scan:
+        n_stats = max(args.num_steps, 600)
+        rows = short_cycle_resonance_rank(SHORT_CYCLE_MODULI, num_steps=n_stats)
+        _print_short_cycle_table(rows)
+
+        out_ex = assets / "short_cycle_scan_nmi_excess.png"
+        fig_ex = plot_method_comparison_bars(
+            rows,
+            metric="nmi_excess",
+            style=args.style,
+            save_path=out_ex,
+            title="Short cycles · exNMI by label method",
+            x_label="modulus m",
+            coupled_title="m/π coupled",
+        )
+        print(f"[short-cycle-scan] exNMI chart → {out_ex}")
+        if args.show:
+            plt.show()
+        else:
+            plt.close(fig_ex)
+
+        out_prog = assets / "short_cycle_scan_progression.png"
+        fig_p = plot_method_comparison_bars(
+            rows,
+            metric="label_progression",
+            style=args.style,
+            save_path=out_prog,
+            title="Short cycles · label progression",
+            x_label="modulus m",
+            coupled_title="m/π coupled",
+        )
+        print(f"[short-cycle-scan] progression chart → {out_prog}")
+        if args.show:
+            plt.show()
+        else:
+            plt.close(fig_p)
+
+        out_orbit = assets / "short_cycle_scan_13_shared_orbit.png"
+        fig_o = plot_shared_orbit_labels(
+            prime=13,
+            num_steps=min(n_stats, 180),
+            style=args.style,
+            save_path=out_orbit,
+            panels=(
+                ("doubling_cycle", 9, "1-2-4-8-7-5"),
+                ("times3", 13, "×3 mod 13"),
+                ("times4", 13, "×4 mod 13"),
+                ("trinity", 9, "3-6-9"),
+            ),
+            suptitle="Shared orbit at m=13 · ×3 is the short cycle 1-3-9",
+        )
+        print(f"[short-cycle-scan] shared orbit m=13 → {out_orbit}")
         if args.show:
             plt.show()
         else:

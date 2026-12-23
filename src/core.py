@@ -29,6 +29,9 @@ VORTEX_CYCLE: tuple[int, ...] = (1, 2, 4, 8, 7, 5)
 # 3-6-9 "control" / Trinity digits — outside the doubling circuit.
 TRINITY_DIGITS: frozenset[int] = frozenset({3, 6, 9})
 
+# Explicit axis cycle: digital roots of 3, 6, 9, 12, … (not the ×3 residue orbit).
+TRINITY_CYCLE: tuple[int, ...] = (3, 6, 9)
+
 # Default arc step: 9/π radians per hop on the unit circle.
 # (9 related to digital-root base; π ties the circle's geometry.)
 DEFAULT_STEP_RADIANS: float = 9.0 / np.pi
@@ -55,6 +58,10 @@ FAMILY_111: tuple[int, ...] = (3, 9, 27, 37, 111, 333)
 # 2 and 5 stay out of the default rank set (odd period; discriminant prime).
 PISANO_PRIMES: tuple[int, ...] = (3, 7, 11, 13, 19, 29, 31, 37, 41)
 
+# Classic vortex modulus, then the Pisano primes except 3.
+# ×4 mod 3 is a fixed point, which the progression score treats as perfectly ordered.
+SHORT_CYCLE_MODULI: tuple[int, ...] = (9, 7, 11, 13, 19, 29, 31, 37, 41)
+
 # Full circle
 TWO_PI: float = 2.0 * np.pi
 
@@ -70,6 +77,9 @@ MappingMethod = Literal[
     "paired",
     "pisano",
     "digital_root",
+    "times3",
+    "times4",
+    "trinity",
 ]
 
 
@@ -207,6 +217,64 @@ def doubling_orbit(
         steps.append(x)
         x = (2 * x) % modulus
     return steps, len(steps)
+
+
+@lru_cache(maxsize=512)
+def multiplicative_orbit(
+    base: int,
+    start: int = 1,
+    modulus: int = DEFAULT_LABEL_MODULUS,
+) -> tuple[int, ...]:
+    """Walk ``x → base·x (mod m)`` from ``start`` until a residue repeats.
+
+    The path is what the ``times3`` / ``times4`` labelings tile by step index.
+    ``base=2`` matches :func:`doubling_orbit` at the default step cap.
+
+    When ``base`` shares a factor with ``m``, the path can be a tail into a
+    shorter loop. ``×3 mod 9`` from 1 is ``(1, 3, 0)`` and then stays at 0.
+    That is a different object from the explicit ``3-6-9`` axis.
+
+    Parameters
+    ----------
+    base :
+        Multiplier. ``2``, ``3``, and ``4`` are the vortex small-base powers.
+    start :
+        Initial residue.
+    modulus :
+        Positive modulus ``m``.
+    """
+    if modulus <= 0:
+        raise ValueError(f"modulus must be positive, got {modulus}")
+    m = int(modulus)
+    b = int(base)
+    x = modular_label(start, m)
+    seen: dict[int, int] = {}
+    steps: list[int] = []
+    for _ in range(m + 1):
+        if x in seen:
+            break
+        seen[x] = len(steps)
+        steps.append(x)
+        x = (b * x) % m
+    return tuple(steps)
+
+
+def orbit_loop_length(orbit: Sequence[int], base: int, modulus: int) -> int:
+    """Length of the repeating loop at the end of a multiplicative path.
+
+    A pure cycle has loop length equal to ``len(orbit)``. A tail into a
+    fixed point is shorter: ``(1, 3, 0)`` under ``×3 mod 9`` has loop length 1.
+    """
+    if modulus <= 0:
+        raise ValueError(f"modulus must be positive, got {modulus}")
+    if len(orbit) == 0:
+        return 0
+    nxt = (int(base) * int(orbit[-1])) % int(modulus)
+    try:
+        idx = list(orbit).index(nxt)
+    except ValueError:
+        return len(orbit)
+    return len(orbit) - idx
 
 
 def doubling_cycle_structure(modulus: int = DEFAULT_LABEL_MODULUS) -> dict:
@@ -400,7 +468,7 @@ def trinity_related_sequence(length: int = 100) -> list[int]:
     """
     if length < 0:
         raise ValueError("length must be non-negative")
-    return [digital_root(3 * (i + 1)) for i in range(length)]
+    return [TRINITY_CYCLE[i % len(TRINITY_CYCLE)] for i in range(length)]
 
 
 def modulus_sweep_report(
@@ -1013,6 +1081,142 @@ def pisano_resonance_rank(
     return rows
 
 
+# Row method, mapping passed to labels_for_orbit, label modulus (None → the orbit modulus).
+_SHORT_CYCLE_LABELS: tuple[tuple[str, str, int | None], ...] = (
+    ("vortex_cycle", "doubling_cycle", 9),
+    ("times3", "times3", None),
+    ("times4", "times4", None),
+    ("trinity", "trinity", 9),
+)
+
+
+def short_cycle_resonance_rank(
+    moduli: Sequence[int] | None = None,
+    num_steps: int = 600,
+    n_permutations: int = 40,
+    n_sectors: int = 12,
+) -> list[dict]:
+    """Rank ×3, ×4, and the 3-6-9 axis against the 1-2-4-8-7-5 circuit.
+
+    For each modulus, build one geometric orbit per step mode (``9/π`` and
+    ``m/π``) and score four labelings of those same angles:
+
+    - ``vortex_cycle`` — classic ``1-2-4-8-7-5`` (×2 at modulus 9)
+    - ``times3`` — ``x → 3x (mod m)`` from 1
+    - ``times4`` — ``x → 4x (mod m)`` from 1
+    - ``trinity`` — explicit ``3-6-9`` axis, independent of ``m``
+
+    ``m/π`` uses the modulus as the geometric step for every labeling,
+    including the two modulus-9 rows. At ``m = 9`` the two step modes
+    coincide. Rank within each orbit is by ``nmi_excess``, and separately
+    by ``label_progression``.
+
+    Angular uniformity matches across the four methods of one orbit.
+    """
+    if moduli is None:
+        moduli = SHORT_CYCLE_MODULI
+    if num_steps < 2:
+        raise ValueError("num_steps must be >= 2")
+    if n_permutations < 0:
+        raise ValueError("n_permutations must be non-negative")
+    if n_sectors < 2:
+        raise ValueError("n_sectors must be >= 2")
+
+    from .analysis import compute_all_metrics
+
+    rows: list[dict] = []
+    for raw in moduli:
+        m = int(raw)
+        if m <= 0:
+            raise ValueError(f"modulus must be positive, got {raw}")
+        orbit3 = multiplicative_orbit(3, 1, m)
+        orbit4 = multiplicative_orbit(4, 1, m)
+        by_mode: dict[str, list[dict]] = {}
+
+        for mode in ("nine_over_pi", "m_over_pi"):
+            step = step_radians_for(m, step_mode=mode)
+            angles = circle_angles(num_steps, step)
+            block: list[dict] = []
+            for method, call_method, fixed_mod in _SHORT_CYCLE_LABELS:
+                label_mod = m if fixed_mod is None else int(fixed_mod)
+                labels = labels_for_orbit(
+                    num_steps,
+                    step_radians=step,
+                    method=call_method,
+                    modulus=label_mod,
+                )
+                metrics = compute_all_metrics(
+                    angles,
+                    labels,
+                    modulus=m,
+                    n_sectors=n_sectors,
+                    step_mode=mode,
+                    method=method,
+                    num_steps=num_steps,
+                    n_permutations=n_permutations,
+                )
+                if method == "times3":
+                    period = len(orbit3)
+                    loop = orbit_loop_length(orbit3, 3, m)
+                elif method == "times4":
+                    period = len(orbit4)
+                    loop = orbit_loop_length(orbit4, 4, m)
+                elif method == "trinity":
+                    period = len(TRINITY_CYCLE)
+                    loop = period
+                else:
+                    period = len(VORTEX_CYCLE)
+                    loop = period
+
+                block.append(
+                    {
+                        "modulus": m,
+                        "step_mode": mode,
+                        "method": method,
+                        "label_modulus": label_mod,
+                        "period": period,
+                        "loop_length": loop,
+                        "step_radians": float(step),
+                        "num_steps": int(num_steps),
+                        "angular_uniformity": metrics["angular_uniformity"],
+                        "label_progression": metrics["label_progression"],
+                        "symmetry_score": metrics["symmetry_score"],
+                        "nmi": metrics["nmi"],
+                        "label_angle_nmi": metrics["nmi"],
+                        "nmi_null_mean": metrics["nmi_null_mean"],
+                        "nmi_excess": metrics["nmi_excess"],
+                        "nmi_z": metrics["nmi_z"],
+                    }
+                )
+            by_mode[mode] = block
+
+        for method, _call, _fixed in _SHORT_CYCLE_LABELS:
+            fixed = next(r for r in by_mode["nine_over_pi"] if r["method"] == method)
+            coupled = next(r for r in by_mode["m_over_pi"] if r["method"] == method)
+            coupled["nmi_excess_delta_vs_fixed"] = float(
+                coupled["nmi_excess"] - fixed["nmi_excess"]
+            )
+            fixed["nmi_excess_delta_vs_fixed"] = 0.0
+
+        for block in by_mode.values():
+            by_excess = sorted(
+                block,
+                key=lambda r: (r["nmi_excess"], r["label_progression"]),
+                reverse=True,
+            )
+            for rank, r in enumerate(by_excess, 1):
+                r["rank_exNMI"] = rank
+            by_prog = sorted(
+                block,
+                key=lambda r: (r["label_progression"], r["nmi_excess"]),
+                reverse=True,
+            )
+            for rank, r in enumerate(by_prog, 1):
+                r["rank_progression"] = rank
+            rows.extend(block)
+    return rows
+
+
 def step_radians_for(
     modulus: int = DEFAULT_LABEL_MODULUS,
     step_mode: StepMode | str = "nine_over_pi",
@@ -1295,6 +1499,57 @@ def _map_pisano(
     return cycle[int(step_index) % len(cycle)]
 
 
+def _map_times_base(
+    base: int,
+    step_index: int | None,
+    modulus: int,
+    method: str,
+) -> int:
+    """Tile the ``×base`` orbit from 1 by step index."""
+    if step_index is None:
+        raise ValueError(f"step_index required for method {method!r}")
+    orbit = multiplicative_orbit(base, 1, modulus)
+    if not orbit:
+        return 0
+    return orbit[int(step_index) % len(orbit)]
+
+
+def _map_times3(
+    theta: float,
+    step_index: int | None = None,
+    modulus: int = DEFAULT_LABEL_MODULUS,
+    **_kwargs: object,
+) -> int:
+    """Label by the ``×3`` orbit from 1. Modulo 9 this is ``1, 3, 0``."""
+    return _map_times_base(3, step_index, modulus, "times3")
+
+
+def _map_times4(
+    theta: float,
+    step_index: int | None = None,
+    modulus: int = DEFAULT_LABEL_MODULUS,
+    **_kwargs: object,
+) -> int:
+    """Label by the ``×4`` orbit from 1. Modulo 9 this is ``1, 4, 7``."""
+    return _map_times_base(4, step_index, modulus, "times4")
+
+
+def _map_trinity(
+    theta: float,
+    step_index: int | None = None,
+    modulus: int = DEFAULT_LABEL_MODULUS,
+    **_kwargs: object,
+) -> int:
+    """Explicit ``3-6-9`` axis. Ignores ``modulus``.
+
+    This is the digital-root cycle of multiples of 3, not multiplication
+    by 3 on residues. Step 0 is 3.
+    """
+    if step_index is None:
+        raise ValueError("step_index required for method 'trinity'")
+    return TRINITY_CYCLE[int(step_index) % len(TRINITY_CYCLE)]
+
+
 def _map_digital_root(
     theta: float,
     step_index: int | None = None,
@@ -1321,6 +1576,9 @@ _MAPPING_REGISTRY: dict[str, Callable[..., int]] = {
     "paired": _map_paired,
     "pisano": _map_pisano,
     "digital_root": _map_digital_root,
+    "times3": _map_times3,
+    "times4": _map_times4,
+    "trinity": _map_trinity,
 }
 
 
@@ -1358,6 +1616,9 @@ def position_to_label(
         - ``"pisano"``: Fibonacci residue ``F_k mod m`` (step 0 is 0).
         - ``"digital_root"``: digital root of the step index at any modulus
           (step 0 → 9). ``step_index`` still does this only when ``m == 9``.
+        - ``"times3"`` / ``"times4"``: ``×3`` or ``×4`` orbit from 1, tiled
+          by step index.
+        - ``"trinity"``: explicit ``3-6-9`` axis (step 0 → 3), ignoring ``m``.
 
         Custom methods may be added via :func:`register_mapping`.
     step_index :

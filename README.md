@@ -147,6 +147,9 @@ fig = plot_unit_circle_with_steps(num_steps=100, save_path="assets/out.png")
 - `doubling_cycle` — ×2 orbit mod `m` by step index (classic 1-2-4-8-7-5 when `m=9`)
 - `pisano` — Fibonacci residue `F_k mod m` (`F_0 = 0`, `F_1 = 1`; step 0 stays 0)
 - `digital_root` — digital root of the step index at any modulus (step 0 → 9). `step_index` still does this only when `m=9`
+- `times3` — `×3` orbit from 1, tiled by step index. At `m=9` the path is `1, 3, 0` (residue 0; the multiplicative loop is that fixed point). Separate from the 3-6-9 axis
+- `times4` — `×4` orbit from 1, tiled by step index (`1, 4, 7` when `m=9`)
+- `trinity` — explicit `3-6-9` axis, independent of `m` (step 0 → 3)
 
 Register custom mappings with `core.register_mapping(name, fn)`.
 
@@ -259,6 +262,25 @@ python src/main.py --pisano-scan --num-steps 600
 
 Writes `assets/pisano_scan_nmi_excess.png` and `assets/pisano_scan_37_shared_orbit.png`. The measured ranking is written up in [`docs/RESEARCH_NOTE_pisano.md`](docs/RESEARCH_NOTE_pisano.md). Helpers: `pisano_cycle`, `pisano_structure`, `pisano_resonance_rank`, `PISANO_PRIMES`.
 
+### Short cycles (`--short-cycle-scan`)
+
+Same metrics, on `×3`, `×4`, and the explicit 3-6-9 axis, ranked against the classic circuit. For each modulus the scan builds one orbit under `9/π` and one under `m/π`, then scores four labelings of those same angles:
+
+| Label | What is colored |
+|-------|-----------------|
+| `vortex_cycle` | classic `1-2-4-8-7-5` (`×2` at modulus 9) |
+| `times3` | `×3` orbit from 1 on `ℤ/mℤ` |
+| `times4` | `×4` orbit from 1 on `ℤ/mℤ` |
+| `trinity` | `3-6-9` axis, label modulus 9 |
+
+Rank within each orbit is by **exNMI**, and separately by **progression**. Uniformity is shared across the four labels. Default moduli: `9, 7, 11, 13, 19, 29, 31, 37, 41`. Modulus 3 is left out: `×4 mod 3` is a fixed point, and a constant label scores progression 1.
+
+```bash
+python src/main.py --short-cycle-scan --num-steps 600
+```
+
+Writes `assets/short_cycle_scan_nmi_excess.png`, `assets/short_cycle_scan_progression.png`, and `assets/short_cycle_scan_13_shared_orbit.png`. The measured ranking is written up in [`docs/RESEARCH_NOTE_short_cycles.md`](docs/RESEARCH_NOTE_short_cycles.md). Helpers: `multiplicative_orbit`, `short_cycle_resonance_rank`, `SHORT_CYCLE_MODULI`, `TRINITY_CYCLE`.
+
 ### Practical symmetry metrics (`src/analysis.py`)
 
 Comparable scores in ~[0, 1] for any `(step_mode, m, n)`:
@@ -355,6 +377,7 @@ Once the base visualizations are working, iterate with prompts like:
 | **[docs/book_section_modulus_invariants.md](docs/book_section_modulus_invariants.md)** | Book-ready prose + figure |
 | **[docs/RESEARCH_NOTE_moduli.md](docs/RESEARCH_NOTE_moduli.md)** | Full experimental backing |
 | **[docs/RESEARCH_NOTE_pisano.md](docs/RESEARCH_NOTE_pisano.md)** | Pisano residues ranked against doubling and digital root |
+| **[docs/RESEARCH_NOTE_short_cycles.md](docs/RESEARCH_NOTE_short_cycles.md)** | `×3`, `×4`, and the 3-6-9 axis ranked against the 1-2-4-8-7-5 circuit |
 | **`assets/book_figure_three_layers.png`** | Composite figure (algebra · flow · control) |
 
 Use those when referencing this work from the main 111 / book project.

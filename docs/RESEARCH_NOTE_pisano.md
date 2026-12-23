@@ -161,6 +161,12 @@ Label progression for Pisano stays near one half (`0.50–0.53` under `9/π`, up
 
 ---
 
+## See also
+
+`×3`, `×4`, and the explicit `3-6-9` axis, ranked on these orbits against the same circuit: [`RESEARCH_NOTE_short_cycles.md`](RESEARCH_NOTE_short_cycles.md). Under `9/π` the tiled period organizes progression and exNMI. The period-3 colorings sit closer to the null than the long orbits, and they do not lock.
+
+---
+
 ## What this note is not
 
 - Not a claim that a Pisano period locks labels to angles.

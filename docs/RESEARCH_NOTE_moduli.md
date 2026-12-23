@@ -125,6 +125,8 @@ Suggested asset pair for the control:
 
 Fibonacci residues modulo the same primes, ranked on these orbits against doubling and digital-root labels: [`RESEARCH_NOTE_pisano.md`](RESEARCH_NOTE_pisano.md). Even Pisano periods obey Wall’s divisor law; on this scan they do not lock angles more strongly than the `1-2-4-8-7-5` circuit.
 
+`×3`, `×4`, and the explicit `3-6-9` axis, ranked against that same circuit: [`RESEARCH_NOTE_short_cycles.md`](RESEARCH_NOTE_short_cycles.md). Under `9/π` the tiled period is what progression and exNMI follow.
+
 ---
 
 ## What this framework is *not*

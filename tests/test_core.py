@@ -22,7 +22,9 @@ from src.core import (
     FAMILY_37,
     FAMILY_111,
     PISANO_PRIMES,
+    SHORT_CYCLE_MODULI,
     SUGGESTED_MODULI,
+    TRINITY_CYCLE,
     TRINITY_DIGITS,
     TWO_PI,
     VORTEX_CYCLE,
@@ -40,6 +42,8 @@ from src.core import (
     labels_for_orbit,
     modular_label,
     modulus_sweep_report,
+    multiplicative_orbit,
+    orbit_loop_length,
     orbit_stats,
     paired_label,
     pisano_cycle,
@@ -50,6 +54,7 @@ from src.core import (
     register_mapping,
     resolve_moduli,
     resonance_scan,
+    short_cycle_resonance_rank,
     step_radians_for,
     trinity_related_sequence,
     unpack_paired_label,
@@ -524,3 +529,102 @@ class TestPisanoRank:
         a_b = label_angle_alignment(bins, angles, n_permutations=24)
         assert a_b["nmi_excess"] > a_p["nmi_excess"]
         assert a_p["nmi_excess"] < 0.25
+
+
+class TestShortCycles:
+    def test_doubling_matches_times_two(self):
+        for m in (9, 37, 111):
+            orbit, length = doubling_orbit(1, m)
+            assert multiplicative_orbit(2, 1, m) == tuple(orbit)
+            assert length == len(orbit)
+
+    def test_classic_short_cycles_mod9(self):
+        assert multiplicative_orbit(4, 1, 9) == (1, 4, 7)
+        assert orbit_loop_length((1, 4, 7), 4, 9) == 3
+        # ×3 mod 9 collapses. It is not the 3-6-9 axis.
+        assert multiplicative_orbit(3, 1, 9) == (1, 3, 0)
+        assert orbit_loop_length((1, 3, 0), 3, 9) == 1
+        assert TRINITY_CYCLE == (3, 6, 9)
+
+    def test_known_lengths(self):
+        assert multiplicative_orbit(3, 1, 13) == (1, 3, 9)
+        assert len(multiplicative_orbit(3, 1, 31)) == 30
+        assert len(multiplicative_orbit(4, 1, 31)) == 5
+        assert len(multiplicative_orbit(4, 1, 7)) == 3
+        assert orbit_loop_length(multiplicative_orbit(4, 1, 31), 4, 31) == 5
+
+    def test_labels(self):
+        times4 = [
+            position_to_label(0.0, method="times4", step_index=i, modulus=9)
+            for i in range(4)
+        ]
+        assert times4 == [1, 4, 7, 1]
+        trinity = [
+            position_to_label(0.0, method="trinity", step_index=i, modulus=37)
+            for i in range(4)
+        ]
+        assert trinity == [3, 6, 9, 3]
+        with pytest.raises(ValueError):
+            position_to_label(0.0, method="times3", modulus=9)
+
+    def test_modulus_must_be_positive(self):
+        with pytest.raises(ValueError):
+            multiplicative_orbit(3, 1, 0)
+
+
+class TestShortCycleRank:
+    def test_shape_and_shared_uniformity(self):
+        moduli = (9, 13, 31)
+        rows = short_cycle_resonance_rank(moduli, num_steps=60, n_permutations=6)
+        assert len(rows) == len(moduli) * 2 * 4
+        methods = {"vortex_cycle", "times3", "times4", "trinity"}
+        for m in moduli:
+            for mode in ("nine_over_pi", "m_over_pi"):
+                block = [r for r in rows if r["modulus"] == m and r["step_mode"] == mode]
+                assert {r["method"] for r in block} == methods
+                assert {r["rank_exNMI"] for r in block} == {1, 2, 3, 4}
+                assert {r["rank_progression"] for r in block} == {1, 2, 3, 4}
+                assert len({r["angular_uniformity"] for r in block}) == 1
+                top = min(block, key=lambda r: r["rank_progression"])
+                assert top["label_progression"] == max(r["label_progression"] for r in block)
+        # At m=9 the two step modes are the same arc.
+        for method in methods:
+            fixed = next(
+                r for r in rows
+                if r["modulus"] == 9 and r["method"] == method and r["step_mode"] == "nine_over_pi"
+            )
+            coupled = next(
+                r for r in rows
+                if r["modulus"] == 9 and r["method"] == method and r["step_mode"] == "m_over_pi"
+            )
+            assert fixed["step_radians"] == pytest.approx(coupled["step_radians"])
+            assert fixed["nmi_excess"] == pytest.approx(coupled["nmi_excess"])
+            assert fixed["label_progression"] == pytest.approx(coupled["label_progression"])
+            assert fixed["nmi_excess_delta_vs_fixed"] == 0.0
+
+    def test_periods_on_anchors(self):
+        rows = short_cycle_resonance_rank((9, 13, 31), num_steps=24, n_permutations=4)
+        by = {(r["modulus"], r["method"]): r for r in rows if r["step_mode"] == "nine_over_pi"}
+        assert by[(9, "vortex_cycle")]["period"] == 6
+        assert by[(9, "trinity")]["period"] == 3
+        assert by[(9, "times3")]["period"] == 3
+        assert by[(9, "times3")]["loop_length"] == 1
+        assert by[(9, "times4")]["period"] == 3
+        assert by[(9, "times4")]["loop_length"] == 3
+        assert by[(13, "times3")]["period"] == 3
+        assert by[(31, "times3")]["period"] == 30
+        assert by[(31, "times4")]["period"] == 5
+        assert 9 in SHORT_CYCLE_MODULI
+        assert 3 not in SHORT_CYCLE_MODULI
+
+    def test_angle_bin_control_beats_short_cycles(self):
+        n = 300
+        step = step_radians_for(13, "nine_over_pi")
+        angles = circle_angles(n, step)
+        bins = labels_for_orbit(n, step, method="angle_bin", modulus=13)
+        a_b = label_angle_alignment(bins, angles, n_permutations=24)
+        for method, mod in (("times3", 13), ("times4", 13), ("trinity", 9), ("doubling_cycle", 9)):
+            labels = labels_for_orbit(n, step, method=method, modulus=mod)
+            a = label_angle_alignment(labels, angles, n_permutations=24)
+            assert a_b["nmi_excess"] > a["nmi_excess"]
+            assert a["nmi_excess"] < 0.25

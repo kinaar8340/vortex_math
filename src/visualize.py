@@ -470,15 +470,24 @@ def vortex_colormap() -> ListedColormap:
     return ListedColormap(VORTEX_PALETTE_9)
 
 
+# Residue orbits that may include 0. They stay on a continuous map even at m=9.
+_RESIDUE_METHODS = frozenset({"mod", "paired", "pisano", "times3", "times4"})
+# Classic 1–9 labels whose scale does not follow the labeling modulus.
+_CLASSIC_DIGIT_METHODS = frozenset({"digital_root", "trinity"})
+
+
+def _uses_classic_digits(modulus: int, method: str) -> bool:
+    """True when the color scale is the vortex digits 1–9."""
+    if method in _CLASSIC_DIGIT_METHODS:
+        return True
+    return modulus == 9 and method not in _RESIDUE_METHODS
+
+
 def label_colormap(modulus: int = DEFAULT_LABEL_MODULUS, method: str = "step_index"):
     """Colormap suited to labeling modulus ``m`` (categorical 9 vs continuous)."""
     if method == "paired":
         return plt.get_cmap("turbo")
-    # digital_root is the classic 1–9 scale at every modulus.
-    # Pisano residues include 0, so they stay on a continuous map even at m=9.
-    if method == "digital_root" or (
-        modulus == 9 and method not in {"mod", "paired", "pisano"}
-    ):
+    if _uses_classic_digits(modulus, method):
         return vortex_colormap()
     # Continuous map works for large m (37, 111, 333).
     return plt.get_cmap("turbo")
@@ -493,11 +502,10 @@ def _label_vmin_vmax(
     if method == "paired":
         # packed = (dr-1)*m + r  →  0 .. 9m-1
         return -0.5, float(9 * modulus) - 0.5
-    if method == "digital_root" or (
-        modulus == 9
+    if method in _CLASSIC_DIGIT_METHODS or (
+        _uses_classic_digits(modulus, method)
         and labels.size
         and int(labels.min()) >= 1
-        and method not in {"mod", "pisano"}
     ):
         return 0.5, 9.5
     return -0.5, float(modulus) - 0.5
@@ -577,7 +585,7 @@ def plot_unit_circle_with_steps(
     Figure
     """
     if show_vortex_overlay is None:
-        show_vortex_overlay = modulus == 9 or method == "digital_root"
+        show_vortex_overlay = _uses_classic_digits(modulus, method)
 
     colors_meta = apply_style(style)
     created_fig = ax is None
@@ -604,9 +612,7 @@ def plot_unit_circle_with_steps(
     # Stepped points
     sizes = np.full(num_steps, 36.0)
     # Emphasize 3-6-9 slightly larger (only meaningful for classic digits)
-    if method == "digital_root" or (
-        modulus == 9 and method not in {"mod", "paired", "pisano"}
-    ):
+    if _uses_classic_digits(modulus, method):
         for t in TRINITY_DIGITS:
             sizes[digits == t] = 55.0
 
@@ -627,11 +633,9 @@ def plot_unit_circle_with_steps(
     if method == "paired":
         cbar = fig.colorbar(sc, ax=ax, fraction=0.046, pad=0.04)
         cbar.set_label(f"paired (dr, k% {modulus})")
-    elif method == "digital_root" or (
-        modulus == 9 and method not in {"mod", "pisano"}
-    ):
+    elif _uses_classic_digits(modulus, method):
         cbar = fig.colorbar(sc, ax=ax, ticks=range(1, 10), fraction=0.046, pad=0.04)
-        cbar.set_label("Vortex digit")
+        cbar.set_label("3-6-9 axis" if method == "trinity" else "Vortex digit")
     else:
         cbar = fig.colorbar(sc, ax=ax, fraction=0.046, pad=0.04)
         cbar.set_label(f"label mod {modulus}")
@@ -825,7 +829,7 @@ def plot_vortex_flow_on_circle(
         linewidths=0.3,
         zorder=5,
     )
-    if modulus == 9 and method not in {"mod", "paired"}:
+    if _uses_classic_digits(modulus, method):
         fig.colorbar(sc, ax=ax_right, ticks=range(1, 10), fraction=0.046, pad=0.04)
     else:
         fig.colorbar(sc, ax=ax_right, fraction=0.046, pad=0.04)
@@ -940,7 +944,7 @@ def animate_circle_steps(
     fig, ax = plt.subplots(figsize=figsize)
     th = np.linspace(0, TWO_PI, 400)
     ax.plot(np.cos(th), np.sin(th), color=colors_meta["grid"], lw=1.0, alpha=0.7)
-    if modulus == 9 and method not in {"mod", "paired"}:
+    if _uses_classic_digits(modulus, method):
         _draw_vortex_number_overlay(
             ax,
             radius=1.25,
@@ -2263,18 +2267,27 @@ _METHOD_BAR_ORDER: tuple[str, ...] = (
     "pisano",
     "doubling_cycle",
     "vortex_cycle",
+    "times3",
+    "times4",
+    "trinity",
     "digital_root",
 )
 _METHOD_BAR_COLORS: dict[str, str] = {
     "pisano": "#58a6ff",
     "doubling_cycle": "#f778ba",
     "vortex_cycle": "#d29922",
+    "times3": "#bc8cff",
+    "times4": "#79c0ff",
+    "trinity": "#ff7b72",
     "digital_root": "#3fb950",
 }
 _METHOD_BAR_LABELS: dict[str, str] = {
     "pisano": "Pisano  F_k mod p",
     "doubling_cycle": "doubling  ×2 mod p",
     "vortex_cycle": "1-2-4-8-7-5",
+    "times3": "×3 from 1",
+    "times4": "×4 from 1",
+    "trinity": "3-6-9 axis",
     "digital_root": "digital root",
 }
 
@@ -2285,11 +2298,14 @@ def plot_method_comparison_bars(
     style: Literal["dark", "light"] = "dark",
     save_path: str | Path | None = None,
     title: str | None = None,
+    x_label: str = "prime p",
+    coupled_title: str = "p/π coupled",
 ) -> Figure:
-    """Grouped bars: one group of label methods per prime, one panel per step mode.
+    """Grouped bars: one group of label methods per modulus, one panel per step mode.
 
-    Rows are the ``pisano_resonance_rank`` records (several methods share a
-    modulus). A zero line is drawn because excess NMI is signed.
+    Rows are rank records that share a modulus across methods (Pisano or
+    short-cycle). A zero line is drawn because excess NMI is signed.
+    ``x_label`` and ``coupled_title`` stay prime-oriented for the Pisano chart.
     """
     colors_meta = apply_style(style)
     moduli: list[int] = []
@@ -2340,7 +2356,7 @@ def plot_method_comparison_bars(
     )
     x = np.arange(n_mod, dtype=float)
     width = 0.8 / max(len(methods), 1)
-    mode_title = {"nine_over_pi": "9/π fixed", "m_over_pi": "p/π coupled"}
+    mode_title = {"nine_over_pi": "9/π fixed", "m_over_pi": coupled_title}
 
     for ax, mode in zip(axes[0], modes):
         for i, method in enumerate(methods):
@@ -2360,7 +2376,7 @@ def plot_method_comparison_bars(
         ax.axhline(0.0, color=colors_meta["fg"], lw=0.7, alpha=0.7)
         ax.set_xticks(x)
         ax.set_xticklabels([str(m) for m in moduli])
-        ax.set_xlabel("prime p")
+        ax.set_xlabel(x_label)
         ax.set_ylim(y_lo, y_hi)
         ax.set_title(mode_title.get(mode, mode), fontsize=11)
         ax.grid(True, axis="y", alpha=0.25)
@@ -2392,23 +2408,35 @@ def plot_shared_orbit_labels(
     num_steps: int = 150,
     style: Literal["dark", "light"] = "dark",
     save_path: str | Path | None = None,
+    panels: Sequence[tuple[str, int, str]] | None = None,
+    suptitle: str | None = None,
 ) -> Figure:
-    """Same geometric orbit at one prime, three labelings, both step modes.
+    """Same geometric orbit at one modulus, several labelings, both step modes.
 
-    Rows are ``9/π`` and ``p/π``. Columns are Pisano residues, the ``×2``
-    orbit modulo ``p``, and the classic digital root. Point positions match
-    across a row; only the colors change.
+    Rows are ``9/π`` and ``m/π``. The default columns are Pisano residues,
+    the ``×2`` orbit modulo ``p``, and the classic digital root. Pass
+    ``panels`` as ``(method, label_modulus, title)`` to compare other
+    labelings. Point positions match across a row; only the colors change.
     """
     p = int(prime)
-    panels: tuple[tuple[str, int, str], ...] = (
-        ("pisano", p, "Pisano  F_k mod p"),
-        ("doubling_cycle", p, "doubling  ×2 mod p"),
-        ("digital_root", 9, "digital root"),
-    )
+    if panels is None:
+        panels = (
+            ("pisano", p, "Pisano  F_k mod p"),
+            ("doubling_cycle", p, "doubling  ×2 mod p"),
+            ("digital_root", 9, "digital root"),
+        )
+    n_col = len(panels)
+    if n_col < 1:
+        raise ValueError("panels must contain at least one labeling")
     modes = ("nine_over_pi", "m_over_pi")
-    mode_title = {"nine_over_pi": "9/π", "m_over_pi": "p/π"}
+    mode_title = {"nine_over_pi": "9/π", "m_over_pi": "m/π"}
 
-    fig, axes = plt.subplots(2, 3, figsize=(14.5, 9.0))
+    fig, axes = plt.subplots(
+        2,
+        n_col,
+        figsize=(4.6 * n_col, 9.0),
+        squeeze=False,
+    )
     for row, mode in enumerate(modes):
         step = step_radians_for(p, step_mode=mode)
         for col, (method, label_mod, label) in enumerate(panels):
@@ -2426,10 +2454,9 @@ def plot_shared_orbit_labels(
                 ax=ax,
                 adjust_layout=False,
             )
-    fig.suptitle(
-        f"Shared orbit at p={p} · labels differ, angles do not",
-        fontsize=13,
-    )
+    if suptitle is None:
+        suptitle = f"Shared orbit at p={p} · labels differ, angles do not"
+    fig.suptitle(suptitle, fontsize=13)
     fig.tight_layout()
     if save_path is not None:
         path = Path(save_path)
