@@ -121,6 +121,12 @@ Suggested asset pair for the control:
 
 ---
 
+## See also
+
+Fibonacci residues modulo the same primes, ranked on these orbits against doubling and digital-root labels: [`RESEARCH_NOTE_pisano.md`](RESEARCH_NOTE_pisano.md). Even Pisano periods obey Wall’s divisor law; on this scan they do not lock angles more strongly than the `1-2-4-8-7-5` circuit.
+
+---
+
 ## What this framework is *not*
 
 - Not a claim that vortex numerology is physics.

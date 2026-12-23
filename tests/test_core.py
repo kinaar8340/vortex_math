@@ -21,6 +21,7 @@ from src.core import (
     EXTENDED_MODULI,
     FAMILY_37,
     FAMILY_111,
+    PISANO_PRIMES,
     SUGGESTED_MODULI,
     TRINITY_DIGITS,
     TWO_PI,
@@ -41,6 +42,9 @@ from src.core import (
     modulus_sweep_report,
     orbit_stats,
     paired_label,
+    pisano_cycle,
+    pisano_resonance_rank,
+    pisano_structure,
     position_to_label,
     position_to_vortex_digit,
     register_mapping,
@@ -363,3 +367,160 @@ class TestVortexLayout:
         assert len(edges) == 6
         assert edges[0] == (1, 2)
         assert edges[-1] == (5, 1)
+
+
+# Periods, entry points, and ×2 lengths locked against the known table.
+_PISANO_ANCHORS = {
+    3: {"period": 8, "entry": 4, "ratio": 2, "doubling": 2, "bound": 8},
+    7: {"period": 16, "entry": 8, "ratio": 2, "doubling": 3, "bound": 16},
+    11: {"period": 10, "entry": 10, "ratio": 1, "doubling": 10, "bound": 10},
+    13: {"period": 28, "entry": 7, "ratio": 4, "doubling": 12, "bound": 28},
+    37: {"period": 76, "entry": 19, "ratio": 4, "doubling": 36, "bound": 76},
+    41: {"period": 40, "entry": 20, "ratio": 2, "doubling": 20, "bound": 40},
+}
+
+
+class TestPisano:
+    def test_period_one(self):
+        assert pisano_cycle(1) == (0,)
+        info = pisano_structure(1)
+        assert info["period"] == 1
+        assert info["wall_applies"] is False
+
+    def test_modulus_must_be_positive(self):
+        with pytest.raises(ValueError):
+            pisano_cycle(0)
+        with pytest.raises(ValueError):
+            pisano_structure(-3)
+
+    def test_two_and_five_are_outside_wall(self):
+        two = pisano_structure(2)
+        assert two["period"] == 3
+        assert two["even"] is False
+        assert two["wall_applies"] is False
+        assert two["is_prime"] is True
+        five = pisano_structure(5)
+        assert five["period"] == 20
+        assert five["even"] is True
+        assert five["wall_applies"] is False
+
+    def test_composite_has_no_wall_claim(self):
+        info = pisano_structure(9)
+        assert info["period"] == 24
+        assert info["is_prime"] is False
+        assert info["wall_applies"] is False
+        assert info["wall_bound"] is None
+
+    def test_known_anchors(self):
+        for p, expect in _PISANO_ANCHORS.items():
+            info = pisano_structure(p)
+            assert info["period"] == expect["period"]
+            assert info["entry_point"] == expect["entry"]
+            assert info["period_over_entry"] == expect["ratio"]
+            assert info["wall_bound"] == expect["bound"]
+            assert info["divides_wall_bound"] is True
+            _orbit, length = doubling_orbit(1, p)
+            assert length == expect["doubling"]
+
+    def test_wall_law_on_default_family(self):
+        for p in PISANO_PRIMES:
+            info = pisano_structure(p)
+            assert info["wall_applies"] is True
+            assert info["even"] is True
+            assert info["divides_wall_bound"] is True
+            assert info["period_over_entry"] in {1, 2, 4}
+            assert info["wall_bound"] % info["period"] == 0
+
+    def test_thirty_seven_longer_than_doubling_twenty_nine_shorter(self):
+        # The two directions the rank set is built to show.
+        assert pisano_structure(37)["period"] > doubling_orbit(1, 37)[1]
+        assert pisano_structure(29)["period"] < doubling_orbit(1, 29)[1]
+        assert pisano_structure(29)["period"] == 14
+
+    def test_pisano_labels_mod7(self):
+        labels = [
+            position_to_label(0.0, method="pisano", step_index=i, modulus=7)
+            for i in range(7)
+        ]
+        # F_6 = 8 ≡ 1 (mod 7)
+        assert labels == [0, 1, 1, 2, 3, 5, 1]
+
+    def test_digital_root_ignores_modulus(self):
+        assert position_to_label(0.0, method="digital_root", step_index=0, modulus=37) == 9
+        assert position_to_label(0.0, method="digital_root", step_index=10, modulus=37) == 1
+        assert position_to_label(0.0, method="step_index", step_index=0, modulus=9) == 9
+        assert position_to_label(0.0, method="step_index", step_index=10, modulus=9) == 1
+        # step_index at a prime stays a plain residue
+        assert position_to_label(0.0, method="step_index", step_index=37, modulus=37) == 0
+
+    def test_pisano_requires_step_index(self):
+        with pytest.raises(ValueError):
+            position_to_label(0.0, method="pisano", modulus=7)
+
+
+class TestPisanoRank:
+    def test_shape_uniformity_and_steps(self):
+        primes = (3, 7, 37)
+        rows = pisano_resonance_rank(primes, num_steps=80, n_permutations=8)
+        assert len(rows) == len(primes) * 2 * 4
+        methods = {"pisano", "doubling_cycle", "vortex_cycle", "digital_root"}
+        for p in primes:
+            for mode in ("nine_over_pi", "m_over_pi"):
+                block = [r for r in rows if r["modulus"] == p and r["step_mode"] == mode]
+                assert {r["method"] for r in block} == methods
+                assert {r["rank_exNMI"] for r in block} == {1, 2, 3, 4}
+                unif = {r["angular_uniformity"] for r in block}
+                assert len(unif) == 1
+                top = min(block, key=lambda r: r["rank_exNMI"])
+                assert top["nmi_excess"] == max(r["nmi_excess"] for r in block)
+            nine = [
+                r for r in rows
+                if r["modulus"] == p and r["step_mode"] == "nine_over_pi"
+            ]
+            coupled = [
+                r for r in rows
+                if r["modulus"] == p and r["step_mode"] == "m_over_pi"
+            ]
+            assert nine[0]["step_radians"] == pytest.approx(DEFAULT_STEP_RADIANS)
+            assert coupled[0]["step_radians"] == pytest.approx(p / math.pi)
+        # Fixed 9/π geometry does not depend on the prime.
+        nine_steps = {
+            r["step_radians"]
+            for r in rows
+            if r["step_mode"] == "nine_over_pi"
+        }
+        assert len(nine_steps) == 1
+
+    def test_label_periods_on_seven(self):
+        rows = pisano_resonance_rank((7,), num_steps=30, n_permutations=4)
+        by = {(r["method"], r["step_mode"]): r for r in rows}
+        pisano = by[("pisano", "nine_over_pi")]
+        assert pisano["period"] == 16
+        assert pisano["label_modulus"] == 7
+        assert pisano["entry_point"] == 8
+        assert pisano["wall_applies"] is True
+        doubling = by[("doubling_cycle", "nine_over_pi")]
+        assert doubling["period"] == 3
+        assert doubling["label_modulus"] == 7
+        assert doubling["entry_point"] is None
+        vortex = by[("vortex_cycle", "nine_over_pi")]
+        assert vortex["period"] == 6
+        assert vortex["label_modulus"] == 9
+        root = by[("digital_root", "nine_over_pi")]
+        assert root["period"] == 9
+        assert root["label_modulus"] == 9
+        assert by[("pisano", "m_over_pi")]["nmi_excess_delta_vs_fixed"] == pytest.approx(
+            by[("pisano", "m_over_pi")]["nmi_excess"] - pisano["nmi_excess"]
+        )
+        assert pisano["nmi_excess_delta_vs_fixed"] == 0.0
+
+    def test_angle_bin_control_beats_pisano(self):
+        n = 300
+        step = step_radians_for(7, "nine_over_pi")
+        angles = circle_angles(n, step)
+        pisano = labels_for_orbit(n, step, method="pisano", modulus=7)
+        bins = labels_for_orbit(n, step, method="angle_bin", modulus=7)
+        a_p = label_angle_alignment(pisano, angles, n_permutations=24)
+        a_b = label_angle_alignment(bins, angles, n_permutations=24)
+        assert a_b["nmi_excess"] > a_p["nmi_excess"]
+        assert a_p["nmi_excess"] < 0.25

@@ -41,12 +41,14 @@ from src.core import (
     DEFAULT_STEP_RADIANS,
     FAMILY_37,
     FAMILY_111,
+    PISANO_PRIMES,
     SUGGESTED_MODULI,
     digital_root,
     doubling_orbit,
     family_orbit_report,
     modulus_sweep_report,
     orbit_stats,
+    pisano_resonance_rank,
     resonance_scan,
     resolve_moduli,
     step_radians_for,
@@ -62,8 +64,10 @@ from src.visualize import (
     plot_family_comparison,
     plot_interactive_plotly,
     plot_modulus_comparison,
+    plot_method_comparison_bars,
     plot_orbit_stats_bars,
     plot_paired_label_orbit,
+    plot_shared_orbit_labels,
     plot_torus_modulus_comparison,
     plot_torus_projection,
     plot_unit_circle_with_steps,
@@ -157,6 +161,8 @@ def build_parser() -> argparse.ArgumentParser:
             "doubling_cycle",
             "mod",
             "paired",
+            "pisano",
+            "digital_root",
         ],
         help="Angle/index → label mapping (paired = CRT digital_root × k%%m)",
     )
@@ -220,6 +226,15 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Scan 111-related moduli (3,9,27,37,111,333) for label–angle "
             "alignment under both step modes; print NMI table and bar chart"
+        ),
+    )
+    p.add_argument(
+        "--pisano-scan",
+        action="store_true",
+        help=(
+            "Rank Fibonacci residues mod primes against doubling and digital-root "
+            f"labels on the same orbits ({list(PISANO_PRIMES)}). "
+            "Scores exNMI, uniformity, and progression under 9/π and p/π."
         ),
     )
     p.add_argument(
@@ -342,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
             args.family_37,
             args.resonance_scan,
             args.metrics_sweep,
+            args.pisano_scan,
         ]
     )
     if not actions:
@@ -503,6 +519,71 @@ def main(argv: list[str] | None = None) -> int:
             "NMI=raw label–angle MI; exNMI=NMI−shuffle-null (fair lock); "
             "z=σ above null; Δex=exNMI(m/π)−exNMI(fixed)"
         )
+
+    def _print_pisano_table(rows: list[dict]) -> None:
+        print(
+            "\n[pisano-scan] Fibonacci residues vs doubling and digital root "
+            f"on shared orbits  n={rows[0]['num_steps'] if rows else '—'}"
+        )
+        hdr = (
+            f"  {'p':>4}  {'mode':>12}  {'method':>15}  {'lab':>4}  "
+            f"{'period':>6}  {'unif':>5}  {'prog':>5}  "
+            f"{'exNMI':>7}  {'z':>6}  {'Δex':>7}  {'rk':>3}"
+        )
+        print(hdr)
+        print("  " + "-" * (len(hdr) - 2))
+        for r in rows:
+            dex = r.get("nmi_excess_delta_vs_fixed", float("nan"))
+            print(
+                f"  {r['modulus']:>4}  {r['step_mode']:>12}  {r['method']:>15}  "
+                f"{r['label_modulus']:>4}  {r['period']:>6}  "
+                f"{r['angular_uniformity']:>5.3f}  {r['label_progression']:>5.3f}  "
+                f"{r['nmi_excess']:>+7.4f}  {r['nmi_z']:>6.2f}  "
+                f"{dex:>+7.4f}  {r['rank_exNMI']:>3}"
+            )
+        print(
+            "  legend: lab=label modulus; period=length of that labeling "
+            "(π(p), ×2 from 1, 6, or 9); unif=angular uniformity (same across "
+            "methods of one orbit); prog=label progression; "
+            "exNMI=NMI−shuffle null; z=σ above null; "
+            "Δex=exNMI(p/π)−exNMI(9/π); rk=rank by exNMI within the orbit"
+        )
+
+        print("\n[pisano-scan] rank by exNMI within each orbit (1 = strongest lock):")
+        seen: list[tuple[int, str]] = []
+        for r in rows:
+            key = (int(r["modulus"]), str(r["step_mode"]))
+            if key not in seen:
+                seen.append(key)
+        for p, mode in seen:
+            block = [r for r in rows if r["modulus"] == p and r["step_mode"] == mode]
+            block.sort(key=lambda r: r["rank_exNMI"])
+            print(f"  p={p}  {mode}")
+            for r in block:
+                print(
+                    f"    {r['rank_exNMI']}. {r['method']:<15}  "
+                    f"exNMI={r['nmi_excess']:+.4f}  "
+                    f"prog={r['label_progression']:.3f}  "
+                    f"period={r['period']}"
+                )
+
+        coupled = [
+            r for r in rows
+            if r["step_mode"] == "m_over_pi" and r["method"] == "pisano"
+        ]
+        coupled.sort(key=lambda r: r["nmi_excess"], reverse=True)
+        print("\n[pisano-scan] Pisano-only rank by exNMI under p/π:")
+        for i, r in enumerate(coupled, 1):
+            wall = r.get("wall_bound")
+            wall_s = f"{wall}" if wall is not None else "—"
+            print(
+                f"  {i}. p={r['modulus']:>3}  π={r['period']:>3}  "
+                f"Z={r['entry_point']}  π/Z={r['period_over_entry']}  "
+                f"Wall={wall_s}  ×2len={r['doubling_length_from_1']}  "
+                f"exNMI={r['nmi_excess']:+.4f}  z={r['nmi_z']:.2f}  "
+                f"Δex={r['nmi_excess_delta_vs_fixed']:+.4f}  "
+                f"prog={r['label_progression']:.3f}"
+            )
 
     if args.orbit_stats and not (args.family_37 or args.resonance_scan):
         # Single-modulus both modes for a fair comparison
@@ -875,6 +956,38 @@ def main(argv: list[str] | None = None) -> int:
             plt.show()
         else:
             plt.close(fig_c)
+
+    if args.pisano_scan:
+        n_stats = max(args.num_steps, 600)
+        rows = pisano_resonance_rank(PISANO_PRIMES, num_steps=n_stats)
+        _print_pisano_table(rows)
+
+        out_ex = assets / "pisano_scan_nmi_excess.png"
+        fig_ex = plot_method_comparison_bars(
+            rows,
+            metric="nmi_excess",
+            style=args.style,
+            save_path=out_ex,
+            title="Pisano scan · exNMI by label method",
+        )
+        print(f"[pisano-scan] exNMI chart → {out_ex}")
+        if args.show:
+            plt.show()
+        else:
+            plt.close(fig_ex)
+
+        out_orbit = assets / "pisano_scan_37_shared_orbit.png"
+        fig_o = plot_shared_orbit_labels(
+            prime=37,
+            num_steps=min(n_stats, 180),
+            style=args.style,
+            save_path=out_orbit,
+        )
+        print(f"[pisano-scan] shared orbit p=37 → {out_orbit}")
+        if args.show:
+            plt.show()
+        else:
+            plt.close(fig_o)
 
     if args.demo:
         print("\n[demo] Generating default assets…")

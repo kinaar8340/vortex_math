@@ -14,6 +14,7 @@ dense rotations on the circle), long orbits fill the circumference densely.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Callable, Literal, Sequence
 
 import numpy as np
@@ -49,6 +50,11 @@ FAMILY_37: tuple[int, ...] = (37, 111, 333)
 # 111 / prime-mover motif: factors, powers of 3, and composites around 111.
 FAMILY_111: tuple[int, ...] = (3, 9, 27, 37, 111, 333)
 
+# Primes for the Pisano comparison. Both Wall classes (5 a square mod p, or not).
+# 37: π(p) longer than the ×2 orbit. 29: ×2 orbit longer than π(p).
+# 2 and 5 stay out of the default rank set (odd period; discriminant prime).
+PISANO_PRIMES: tuple[int, ...] = (3, 7, 11, 13, 19, 29, 31, 37, 41)
+
 # Full circle
 TWO_PI: float = 2.0 * np.pi
 
@@ -62,6 +68,8 @@ MappingMethod = Literal[
     "doubling_cycle",
     "mod",
     "paired",
+    "pisano",
+    "digital_root",
 ]
 
 
@@ -255,6 +263,122 @@ def doubling_cycle_structure(modulus: int = DEFAULT_LABEL_MODULUS) -> dict:
         "num_cycles": len(cycles),
         "orbit_from_1": orbit_1,
         "length_from_1": len_1,
+    }
+
+
+def _is_prime(n: int) -> bool:
+    """Trial division. Enough for the small moduli this framework sweeps."""
+    if n < 2:
+        return False
+    if n % 2 == 0:
+        return n == 2
+    d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return False
+        d += 2
+    return True
+
+
+@lru_cache(maxsize=256)
+def pisano_cycle(modulus: int) -> tuple[int, ...]:
+    """One Pisano period of Fibonacci residues modulo ``m``.
+
+    Returns ``(F_0, F_1, …, F_{π(m)−1})`` with ``F_0 = 0``, ``F_1 = 1``,
+    and ``F_{n+1} = F_n + F_{n−1} (mod m)``. The cycle closes when the
+    state ``(F_n, F_{n+1})`` returns to ``(0, 1)``.
+
+    ``π(1) = 1`` (every residue is 0, so the classical return to ``(0, 1)``
+    is vacuous). For ``m > 1`` the period is at most ``m²`` by the pigeonhole
+    principle on pairs.
+
+    Parameters
+    ----------
+    modulus :
+        Positive integer ``m``.
+    """
+    m = int(modulus)
+    if m <= 0:
+        raise ValueError(f"modulus must be positive, got {modulus}")
+    if m == 1:
+        return (0,)
+
+    a, b = 0, 1  # (F_0, F_1)
+    residues = [0]
+    # Number of distinct pairs in (Z/mZ)^2 is m^2.
+    for _ in range(m * m + 1):
+        a, b = b, (a + b) % m
+        if a == 0 and b == 1:
+            return tuple(residues)
+        residues.append(a)
+    raise RuntimeError(f"Pisano cycle did not close for modulus {m}")
+
+
+def _pisano_entry_point(cycle: tuple[int, ...]) -> int:
+    """Rank of appearance: smallest ``k > 0`` with ``F_k ≡ 0``.
+
+    If the only zero in the open cycle is index 0, the return of the state
+    is the first zero and the entry point equals the period.
+    """
+    for k in range(1, len(cycle)):
+        if cycle[k] == 0:
+            return k
+    return len(cycle)
+
+
+def pisano_structure(modulus: int = DEFAULT_LABEL_MODULUS) -> dict:
+    """Pisano period and, for odd primes other than 5, Wall's divisor law.
+
+    Wall (1960), for an odd prime ``p ≠ 5``:
+
+    - ``(5/p) = +1`` (``p ≡ ±1 (mod 5)``) → ``π(p)`` divides ``p − 1``
+    - ``(5/p) = −1`` (``p ≡ ±2 (mod 5)``) → ``π(p)`` divides ``2(p + 1)``
+
+    For those primes ``π(p)`` is even and ``π(p) / Z(p) ∈ {1, 2, 4}``,
+    where ``Z(p)`` is the entry point. ``p = 2`` (``π = 3``, odd) and
+    ``p = 5`` (discriminant prime, ``π = 20``) are computed; ``wall_applies``
+    is false for both, and for every composite.
+
+    Returns
+    -------
+    dict
+        ``modulus``, ``period``, ``cycle``, ``even``, ``entry_point``,
+        ``period_over_entry``, ``n_distinct``, ``is_prime``, ``legendre_5``,
+        ``wall_bound``, ``divides_wall_bound``, ``wall_applies``.
+    """
+    cycle = pisano_cycle(modulus)
+    period = len(cycle)
+    entry = _pisano_entry_point(cycle)
+    if period % entry == 0:
+        ratio: int | float = period // entry
+    else:
+        ratio = period / entry
+
+    p = int(modulus)
+    prime = _is_prime(p)
+    wall_applies = prime and p not in (2, 5)
+    legendre: int | None = None
+    bound: int | None = None
+    divides: bool | None = None
+    if wall_applies:
+        leg_raw = pow(5, (p - 1) // 2, p)
+        legendre = 1 if leg_raw == 1 else -1
+        bound = (p - 1) if legendre == 1 else 2 * (p + 1)
+        divides = bound % period == 0
+
+    return {
+        "modulus": p,
+        "period": period,
+        "cycle": list(cycle),
+        "even": period % 2 == 0,
+        "entry_point": entry,
+        "period_over_entry": ratio,
+        "n_distinct": len(set(cycle)),
+        "is_prime": prime,
+        "legendre_5": legendre,
+        "wall_bound": bound,
+        "divides_wall_bound": divides,
+        "wall_applies": wall_applies,
     }
 
 
@@ -739,6 +863,156 @@ def resonance_scan(
     return rows
 
 
+# Row method, mapping passed to labels_for_orbit, label modulus (None → the prime).
+_PISANO_RANK_LABELS: tuple[tuple[str, str, int | None], ...] = (
+    ("pisano", "pisano", None),
+    ("doubling_cycle", "doubling_cycle", None),
+    ("vortex_cycle", "doubling_cycle", 9),
+    ("digital_root", "digital_root", 9),
+)
+
+
+def pisano_resonance_rank(
+    primes: Sequence[int] | None = None,
+    num_steps: int = 600,
+    n_permutations: int = 40,
+    n_sectors: int = 12,
+) -> list[dict]:
+    """Rank Pisano labels against doubling and digital root on shared orbits.
+
+    For each prime, build one geometric orbit per step mode (``9/π`` and
+    ``p/π``) and score four labelings of those same angles:
+
+    - ``pisano`` — ``F_k mod p``
+    - ``doubling_cycle`` — ``×2`` orbit from 1 on ``Z/pZ``
+    - ``vortex_cycle`` — classic ``1-2-4-8-7-5`` (doubling at modulus 9)
+    - ``digital_root`` — digital root of the step index (step 0 → 9)
+
+    ``m/π`` uses the prime as the geometric modulus for every labeling,
+    including the two modulus-9 rows. Rank within each ``(prime, step_mode)``
+    is by ``nmi_excess`` descending, then ``label_progression``.
+
+    Angular uniformity is a property of the angles alone, so it matches
+    across the four methods of one orbit.
+
+    Parameters
+    ----------
+    primes :
+        Moduli to score. Default :data:`PISANO_PRIMES`. Composites are
+        accepted; Wall fields are then false.
+    num_steps :
+        Orbit length. Must be at least 2.
+    n_permutations :
+        Shuffle-null draws inside :func:`analysis.compute_all_metrics`.
+    n_sectors :
+        Sectors for uniformity and progression's composite score.
+    """
+    if primes is None:
+        primes = PISANO_PRIMES
+    if num_steps < 2:
+        raise ValueError("num_steps must be >= 2")
+    if n_permutations < 0:
+        raise ValueError("n_permutations must be non-negative")
+    if n_sectors < 2:
+        raise ValueError("n_sectors must be >= 2")
+
+    # Lazy import: analysis imports this module at load.
+    from .analysis import compute_all_metrics
+
+    rows: list[dict] = []
+    for raw in primes:
+        p = int(raw)
+        if p <= 0:
+            raise ValueError(f"modulus must be positive, got {raw}")
+        structure = pisano_structure(p)
+        doubling_len = int(doubling_cycle_structure(p)["length_from_1"])
+        by_mode: dict[str, list[dict]] = {}
+
+        for mode in ("nine_over_pi", "m_over_pi"):
+            step = step_radians_for(p, step_mode=mode)
+            angles = circle_angles(num_steps, step)
+            block: list[dict] = []
+            for method, call_method, fixed_mod in _PISANO_RANK_LABELS:
+                label_mod = p if fixed_mod is None else int(fixed_mod)
+                labels = labels_for_orbit(
+                    num_steps,
+                    step_radians=step,
+                    method=call_method,
+                    modulus=label_mod,
+                )
+                metrics = compute_all_metrics(
+                    angles,
+                    labels,
+                    modulus=p,
+                    n_sectors=n_sectors,
+                    step_mode=mode,
+                    method=method,
+                    num_steps=num_steps,
+                    n_permutations=n_permutations,
+                )
+                if method == "pisano":
+                    period = int(structure["period"])
+                elif method == "doubling_cycle":
+                    period = doubling_len
+                elif method == "vortex_cycle":
+                    period = len(VORTEX_CYCLE)
+                else:
+                    period = 9
+
+                row: dict = {
+                    "modulus": p,
+                    "step_mode": mode,
+                    "method": method,
+                    "label_modulus": label_mod,
+                    "period": period,
+                    "doubling_length_from_1": doubling_len,
+                    "step_radians": float(step),
+                    "num_steps": int(num_steps),
+                    "angular_uniformity": metrics["angular_uniformity"],
+                    "label_progression": metrics["label_progression"],
+                    "symmetry_score": metrics["symmetry_score"],
+                    "nmi": metrics["nmi"],
+                    "label_angle_nmi": metrics["nmi"],
+                    "nmi_null_mean": metrics["nmi_null_mean"],
+                    "nmi_excess": metrics["nmi_excess"],
+                    "nmi_z": metrics["nmi_z"],
+                    "entry_point": None,
+                    "period_over_entry": None,
+                    "wall_bound": None,
+                    "divides_wall_bound": None,
+                    "legendre_5": None,
+                    "wall_applies": False,
+                }
+                if method == "pisano":
+                    row["entry_point"] = structure["entry_point"]
+                    row["period_over_entry"] = structure["period_over_entry"]
+                    row["wall_bound"] = structure["wall_bound"]
+                    row["divides_wall_bound"] = structure["divides_wall_bound"]
+                    row["legendre_5"] = structure["legendre_5"]
+                    row["wall_applies"] = structure["wall_applies"]
+                block.append(row)
+            by_mode[mode] = block
+
+        for method, _call, _fixed in _PISANO_RANK_LABELS:
+            fixed = next(r for r in by_mode["nine_over_pi"] if r["method"] == method)
+            coupled = next(r for r in by_mode["m_over_pi"] if r["method"] == method)
+            coupled["nmi_excess_delta_vs_fixed"] = float(
+                coupled["nmi_excess"] - fixed["nmi_excess"]
+            )
+            fixed["nmi_excess_delta_vs_fixed"] = 0.0
+
+        for block in by_mode.values():
+            ordered = sorted(
+                block,
+                key=lambda r: (r["nmi_excess"], r["label_progression"]),
+                reverse=True,
+            )
+            for rank, r in enumerate(ordered, 1):
+                r["rank_exNMI"] = rank
+            rows.extend(block)
+    return rows
+
+
 def step_radians_for(
     modulus: int = DEFAULT_LABEL_MODULUS,
     step_mode: StepMode | str = "nine_over_pi",
@@ -1008,6 +1282,35 @@ def _map_paired(
     return packed
 
 
+def _map_pisano(
+    theta: float,
+    step_index: int | None = None,
+    modulus: int = DEFAULT_LABEL_MODULUS,
+    **_kwargs: object,
+) -> int:
+    """Fibonacci residue ``F_k mod m``. Step 0 is ``F_0 = 0``."""
+    if step_index is None:
+        raise ValueError("step_index required for method 'pisano'")
+    cycle = pisano_cycle(modulus)
+    return cycle[int(step_index) % len(cycle)]
+
+
+def _map_digital_root(
+    theta: float,
+    step_index: int | None = None,
+    modulus: int = DEFAULT_LABEL_MODULUS,
+    **_kwargs: object,
+) -> int:
+    """Classic digital root of the step index, ignoring ``modulus``.
+
+    Step 0 → 9. Same labels as ``step_index`` at modulus 9, available on
+    an orbit whose geometric or labeling modulus is something else.
+    """
+    if step_index is None:
+        raise ValueError("step_index required for method 'digital_root'")
+    return _map_step_index(theta, step_index=step_index, modulus=9)
+
+
 _MAPPING_REGISTRY: dict[str, Callable[..., int]] = {
     "step_index": _map_step_index,
     "angle_bin": _map_angle_bin,
@@ -1016,6 +1319,8 @@ _MAPPING_REGISTRY: dict[str, Callable[..., int]] = {
     "doubling_cycle": _map_doubling_cycle,
     "mod": _map_mod,
     "paired": _map_paired,
+    "pisano": _map_pisano,
+    "digital_root": _map_digital_root,
 }
 
 
@@ -1050,6 +1355,9 @@ def position_to_label(
         - ``"angle_bin"``: ``modulus`` equal arcs (1–9 when m=9, else 0..m-1).
         - ``"sin_dr"`` / ``"cos_dr"``: digital root or modular map of scaled trig.
         - ``"doubling_cycle"``: walk the ×2 orbit mod ``m`` by step index.
+        - ``"pisano"``: Fibonacci residue ``F_k mod m`` (step 0 is 0).
+        - ``"digital_root"``: digital root of the step index at any modulus
+          (step 0 → 9). ``step_index`` still does this only when ``m == 9``.
 
         Custom methods may be added via :func:`register_mapping`.
     step_index :

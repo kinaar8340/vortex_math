@@ -145,6 +145,8 @@ fig = plot_unit_circle_with_steps(num_steps=100, save_path="assets/out.png")
 - `angle_bin` — `m` equal arcs (1–9 when `m=9`, else 0…m−1)
 - `sin_dr` / `cos_dr` — digital root or modular map of scaled `|sin θ|` / `|cos θ|`
 - `doubling_cycle` — ×2 orbit mod `m` by step index (classic 1-2-4-8-7-5 when `m=9`)
+- `pisano` — Fibonacci residue `F_k mod m` (`F_0 = 0`, `F_1 = 1`; step 0 stays 0)
+- `digital_root` — digital root of the step index at any modulus (step 0 → 9). `step_index` still does this only when `m=9`
 
 Register custom mappings with `core.register_mapping(name, fn)`.
 
@@ -237,6 +239,25 @@ python src/main.py --resonance-scan --method step_index --num-steps 600
 ```
 
 Helpers: `orbit_stats`, `family_orbit_report`, `resonance_scan`, `FAMILY_37`, `FAMILY_111`.
+
+### Pisano residues (`--pisano-scan`)
+
+Same metrics, on Fibonacci residues modulo primes. For each prime the scan builds one orbit under `9/π` and one under `p/π`, then scores four labelings of those same angles:
+
+| Label | What is colored |
+|-------|-----------------|
+| `pisano` | `F_k mod p` |
+| `doubling_cycle` | `×2` orbit from 1 on `ℤ/pℤ` |
+| `vortex_cycle` | classic `1-2-4-8-7-5` (doubling at modulus 9) |
+| `digital_root` | digital root of the step index |
+
+Rank within each orbit is by **exNMI**. Uniformity is shared across the four labels; progression and exNMI are what can differ. Default primes: `3, 7, 11, 13, 19, 29, 31, 37, 41`.
+
+```bash
+python src/main.py --pisano-scan --num-steps 600
+```
+
+Writes `assets/pisano_scan_nmi_excess.png` and `assets/pisano_scan_37_shared_orbit.png`. The measured ranking is written up in [`docs/RESEARCH_NOTE_pisano.md`](docs/RESEARCH_NOTE_pisano.md). Helpers: `pisano_cycle`, `pisano_structure`, `pisano_resonance_rank`, `PISANO_PRIMES`.
 
 ### Practical symmetry metrics (`src/analysis.py`)
 
@@ -333,6 +354,7 @@ Once the base visualizations are working, iterate with prompts like:
 |-----|------|
 | **[docs/book_section_modulus_invariants.md](docs/book_section_modulus_invariants.md)** | Book-ready prose + figure |
 | **[docs/RESEARCH_NOTE_moduli.md](docs/RESEARCH_NOTE_moduli.md)** | Full experimental backing |
+| **[docs/RESEARCH_NOTE_pisano.md](docs/RESEARCH_NOTE_pisano.md)** | Pisano residues ranked against doubling and digital root |
 | **`assets/book_figure_three_layers.png`** | Composite figure (algebra · flow · control) |
 
 Use those when referencing this work from the main 111 / book project.
