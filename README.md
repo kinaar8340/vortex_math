@@ -81,6 +81,9 @@ python src/main.py --density --num-steps 2000
 # 3D toroidal projection (black high-contrast wireframe)
 python src/main.py --torus --num-steps 300
 
+# Rodin coil: nine windings, 3-6-9 as the poloidal control
+python src/main.py --rodin-coil --num-steps 24 --method doubling_cycle
+
 # Torus construction (default): watch the 9/π winding build point-by-point
 # Default resolution is 1080p MP4
 python src/main.py --animate-torus --steps 300
@@ -132,11 +135,22 @@ fig = plot_unit_circle_with_steps(num_steps=100, save_path="assets/out.png")
 | `assets/vortex_flow.png` | Classic vortex star beside the 9/π orbit |
 | `assets/density_heatmap.png` | Plane density + angular histogram (dense fill) |
 | `assets/torus_projection.png` | Parametric 3D torus winding (black wireframe, vortex-colored points) |
+| `assets/rodin_coil_torus.png` | Nine-strand Rodin coil; 3-6-9 stations are the poloidal control |
 | `assets/torus_1080p.mp4` | **Default:** point-by-point torus construction at 1080p (`--animate-torus`) |
 | `assets/torus_construct.gif` | Same construction as GIF (`--animate-torus --save-gif`) |
 | `assets/torus_4k.mp4` | 4K construction (or spin with `--mode spin --4k`) |
 | `assets/interactive_circle.html` | Plotly figure with frames / slider over `num_steps` |
 | `assets/circle_steps.gif` | Progressive animation of the orbit (via `--animate --save-gif`) |
+
+### Rodin coil (`--rodin-coil`)
+
+Nine helical strands on the torus, one per rim digit. The toroidal angle is the existing orbit, `θ_k = k · Δθ`. Strand `d` has poloidal angle `φ = station(d) + 3·θ`, where `station` is the 40° number-circle angle (`1` at the top, then clockwise). Digits 3, 6, and 9 are a third of a turn apart, and the six `1-2-4-8-7-5` strands are that same helix plus a fixed offset, so the 3-6-9 axis is the poloidal frame. Dashed hoops at those three stations draw the axis. Point colors follow `--method` via `labels_for_orbit`.
+
+```bash
+python src/main.py --rodin-coil --num-steps 24 --method doubling_cycle
+```
+
+Helpers: `vortex_digit_angle`, `rodin_coil_windings`, `plot_rodin_coil`.
 
 ### Mapping methods (`--method`)
 
@@ -367,7 +381,7 @@ Once the base visualizations are working, iterate with prompts like:
 - “Create an interactive dashboard with sliders using Dash or Streamlit.”
 - “Map the sequence to musical notes or frequencies and generate audio.”
 - “Compare multiple step sizes (including `2π/9` for equal spacing vs `9/π`).”
-- “Rodin-coil inspired multi-winding on a torus with 3-6-9 highlighted as a poloidal axis.”
+- “Rodin-coil inspired multi-winding on a torus with 3-6-9 highlighted as a poloidal axis.” *(see `--rodin-coil`)*
 - “Export SVG layers for print / laser (number circle + orbit separately).”
 
 ## Research note & book section

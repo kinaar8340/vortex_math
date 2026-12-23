@@ -1707,6 +1707,24 @@ def digits_for_orbit(
     )
 
 
+def vortex_digit_angle(digit: int) -> float:
+    """Rim angle of one vortex digit, in radians.
+
+    Digit 1 sits at ``π/2`` (top). Digits proceed clockwise by ``40°``
+    (``2π/9``), the same placement as :func:`vortex_number_circle_coords`.
+    Digits 3, 6, and 9 are three stations apart, so their angles differ
+    by ``2π/3``. Those three phases are the poloidal control of the
+    Rodin coil: every other strand is the same helix plus a fixed offset
+    from this frame.
+    """
+    d = int(digit)
+    if isinstance(digit, bool) or not isinstance(digit, (int, np.integer)):
+        raise TypeError(f"vortex digit expects int, got {type(digit).__name__}")
+    if d < 1 or d > 9:
+        raise ValueError(f"vortex digit must be in 1..9, got {digit}")
+    return float(np.pi / 2.0 - (d - 1) * (40.0 * np.pi / 180.0))
+
+
 def vortex_number_circle_coords(
     radius: float = 1.0,
     include_center_nine: bool = True,
@@ -1741,9 +1759,8 @@ def vortex_number_circle_coords(
     """
     # Place 1 at top (π/2), then every 40° clockwise for digits 1..9.
     coords: dict[int, tuple[float, float]] = {}
-    for i, digit in enumerate(range(1, 10)):
-        # Clockwise from top: angle = π/2 - i * (40°)
-        angle = np.pi / 2.0 - i * (40.0 * np.pi / 180.0)
+    for digit in range(1, 10):
+        angle = vortex_digit_angle(digit)
         coords[digit] = (radius * float(np.cos(angle)), radius * float(np.sin(angle)))
     if include_center_nine:
         # Callers may draw 9 both on rim and as a center special marker.
@@ -1755,6 +1772,96 @@ def doubling_edges() -> list[tuple[int, int]]:
     """Edges of the vortex doubling star: 1→2→4→8→7→5→1."""
     cycle = list(VORTEX_CYCLE)
     return [(cycle[i], cycle[(i + 1) % len(cycle)]) for i in range(len(cycle))]
+
+
+def rodin_coil_windings(
+    num_steps: int,
+    step_radians: float = DEFAULT_STEP_RADIANS,
+    *,
+    phi_scale: float = 3.0,
+    method: str = "doubling_cycle",
+    modulus: int = DEFAULT_LABEL_MODULUS,
+    start_angle: float = 0.0,
+    strand_digits: Sequence[int] | None = None,
+) -> dict:
+    """Sample a multi-strand Rodin coil on the existing orbit.
+
+    The toroidal angle is the unwrapped orbit parameter
+    ``θ_k = start_angle + k · step_radians`` (the same ``θ`` the single
+    torus winding uses). Strand ``d`` sits at poloidal angle
+
+        φ_{d,k} = station(d) + phi_scale · θ_k
+
+    where ``station(d)`` is :func:`vortex_digit_angle`. Default strands
+    are the nine rim digits. Stations of 3, 6, and 9 differ by ``2π/3``,
+    and every other strand is that control helix plus a fixed poloidal
+    offset, so the 3-6-9 axis is the poloidal frame of the bundle.
+
+    Point labels are :func:`labels_for_orbit` for ``method``. They depend
+    on the step index, not on which strand the point rides, so at one
+    ``k`` all strands share a label and differ only in poloidal phase.
+
+    Parameters
+    ----------
+    num_steps :
+        Orbit samples. Each strand is sampled at these steps.
+    step_radians :
+        Toroidal arc step. Default ``9/π``.
+    phi_scale :
+        Poloidal turns per toroidal radian. ``3`` matches the single-winding
+        torus plot. ``0`` freezes every strand on its station.
+    method, modulus, start_angle :
+        Passed through to :func:`labels_for_orbit`.
+    strand_digits :
+        Digits in ``1..9`` to wind. Default is ``1..9``.
+
+    Returns
+    -------
+    dict
+        ``theta`` shape ``(n,)``, ``phi`` shape ``(n_strands, n)``,
+        ``strand_digits``, ``labels``, ``control_digits`` ``(3, 6, 9)``,
+        and the scalar inputs.
+    """
+    if isinstance(num_steps, bool) or not isinstance(num_steps, (int, np.integer)):
+        raise TypeError(f"num_steps expects int, got {type(num_steps).__name__}")
+    n = int(num_steps)
+    if n < 1:
+        raise ValueError("num_steps must be >= 1")
+    pitch = float(phi_scale)
+    if not np.isfinite(pitch):
+        raise ValueError("phi_scale must be finite")
+
+    if strand_digits is None:
+        digits = tuple(range(1, 10))
+    else:
+        digits = tuple(int(d) for d in strand_digits)
+    if not digits:
+        raise ValueError("strand_digits must be non-empty")
+    stations = np.array([vortex_digit_angle(d) for d in digits], dtype=float)
+
+    k = np.arange(n, dtype=float)
+    theta = float(start_angle) + k * float(step_radians)
+    phi = stations[:, None] + pitch * theta[None, :]
+    labels = labels_for_orbit(
+        n,
+        step_radians=float(step_radians),
+        method=method,
+        start_angle=float(start_angle),
+        modulus=int(modulus),
+    )
+    return {
+        "theta": theta,
+        "phi": phi,
+        "strand_digits": digits,
+        "labels": labels,
+        "control_digits": TRINITY_CYCLE,
+        "phi_scale": pitch,
+        "step_radians": float(step_radians),
+        "num_steps": n,
+        "method": str(method),
+        "modulus": int(modulus),
+        "start_angle": float(start_angle),
+    }
 
 
 def default_config() -> dict:

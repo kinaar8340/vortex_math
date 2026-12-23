@@ -69,6 +69,7 @@ from src.visualize import (
     plot_method_comparison_bars,
     plot_orbit_stats_bars,
     plot_paired_label_orbit,
+    plot_rodin_coil,
     plot_shared_orbit_labels,
     plot_torus_modulus_comparison,
     plot_torus_projection,
@@ -113,6 +114,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--torus",
         action="store_true",
         help="3D toroidal projection of the stepped points",
+    )
+    p.add_argument(
+        "--rodin-coil",
+        action="store_true",
+        help=(
+            "Rodin-coil multi-winding on the torus. "
+            "3-6-9 stations set the poloidal phases; point colors follow --method"
+        ),
     )
     p.add_argument(
         "--animate-torus",
@@ -361,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
             args.vortex_flow,
             args.density,
             args.torus,
+            args.rodin_coil,
             args.animate_torus,
             args.animate,
             args.interactive,
@@ -1197,6 +1207,22 @@ def main(argv: list[str] | None = None) -> int:
             save_path=out,
         )
         print(f"[torus] saved → {out}")
+        if args.show:
+            plt.show()
+        else:
+            plt.close(fig)
+
+    if args.rodin_coil:
+        out = Path(args.out) if args.out else assets / "rodin_coil_torus.png"
+        fig = plot_rodin_coil(
+            num_steps=args.num_steps,
+            step=step,
+            method=args.method,
+            modulus=modulus,
+            style=args.style,
+            save_path=out,
+        )
+        print(f"[rodin-coil] saved → {out}")
         if args.show:
             plt.show()
         else:

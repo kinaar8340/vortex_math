@@ -39,8 +39,10 @@ from .core import (
     position_to_label,
     position_to_vortex_digit,
     resonance_scan,
+    rodin_coil_windings,
     short_cycle_resonance_rank,
     step_radians_for,
+    vortex_digit_angle,
     vortex_doubling_sequence,
 )
 
@@ -75,9 +77,11 @@ __all__ = [
     "position_to_label",
     "position_to_vortex_digit",
     "resonance_scan",
+    "rodin_coil_windings",
     "short_cycle_resonance_rank",
     "step_radians_for",
     "symmetry_score",
+    "vortex_digit_angle",
     "vortex_doubling_sequence",
 ]
 

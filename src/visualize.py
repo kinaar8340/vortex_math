@@ -29,6 +29,7 @@ from .core import (
     DEFAULT_LABEL_MODULUS,
     DEFAULT_STEP_RADIANS,
     SUGGESTED_MODULI,
+    TRINITY_CYCLE,
     TRINITY_DIGITS,
     VORTEX_CYCLE,
     TWO_PI,
@@ -41,7 +42,9 @@ from .core import (
     labels_for_orbit,
     modulus_sweep_report,
     resolve_moduli,
+    rodin_coil_windings,
     step_radians_for,
+    vortex_digit_angle,
     vortex_number_circle_coords,
 )
 
@@ -1203,6 +1206,26 @@ def plot_interactive_plotly(
     return fig
 
 
+def _torus_embed(
+    theta: np.ndarray,
+    phi: np.ndarray,
+    R: float,
+    r: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Standard torus chart. ``θ`` is toroidal, ``φ`` is poloidal.
+
+        x = (R + r cos φ) cos θ
+        y = (R + r cos φ) sin θ
+        z = r sin φ
+    """
+    theta_a = np.asarray(theta, dtype=float)
+    phi_a = np.asarray(phi, dtype=float)
+    x = (R + r * np.cos(phi_a)) * np.cos(theta_a)
+    y = (R + r * np.cos(phi_a)) * np.sin(theta_a)
+    z = r * np.sin(phi_a)
+    return x, y, z
+
+
 def _torus_orbit_coords(
     num_steps: int,
     step: float,
@@ -1212,20 +1235,13 @@ def _torus_orbit_coords(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Parametric torus coordinates for the stepped 9/π orbit.
 
-        x = (R + r cos φ) cos θ
-        y = (R + r cos φ) sin θ
-        z = r sin φ
-
-    with ``θ_k = k · step`` and ``φ_k = θ_k · phi_scale`` (default 3 for
-    a clear multi-winding pattern on the toroidal surface).
+    ``θ_k = k · step`` and ``φ_k = θ_k · phi_scale`` (default 3 for a
+    clear multi-winding pattern on the toroidal surface).
     """
     k = np.arange(num_steps, dtype=float)
     theta = k * step
     phi = theta * phi_scale
-    x = (R + r * np.cos(phi)) * np.cos(theta)
-    y = (R + r * np.cos(phi)) * np.sin(theta)
-    z = r * np.sin(phi)
-    return x, y, z
+    return _torus_embed(theta, phi, R, r)
 
 
 def _draw_torus_wireframe(
@@ -1397,6 +1413,194 @@ def plot_torus_projection(
             facecolor=fig.get_facecolor(),
         )
         print(f"Saved improved torus → {path}")
+    return fig
+
+
+def plot_rodin_coil(
+    num_steps: int = 24,
+    step: float = DEFAULT_STEP_RADIANS,
+    method: str = "doubling_cycle",
+    modulus: int = DEFAULT_LABEL_MODULUS,
+    R: float = 2.5,
+    r: float = 1.0,
+    phi_scale: float = 3.0,
+    style: Literal["dark", "light"] = "dark",
+    save_path: str | Path | None = None,
+    figsize: tuple[float, float] = (11.5, 9.0),
+    elev: float = 24.0,
+    azim: float = -58.0,
+) -> Figure:
+    """Nine-strand Rodin coil. The 3-6-9 axis is the poloidal control.
+
+    Strands are the rim digits. Strand ``d`` is the helix
+    ``φ = station(d) + phi_scale · θ`` on the orbit ``θ_k = k · step``.
+    Stations of 3, 6, and 9 are ``2π/3`` apart, and the six circuit
+    strands are that frame plus a fixed offset. Dashed hoops at the
+    three control stations are the poloidal axis itself. Orbit points
+    are colored by ``labels_for_orbit`` (``method``).
+    """
+    colors_meta = apply_style(style)
+    frame = rodin_coil_windings(
+        num_steps,
+        step_radians=step,
+        phi_scale=phi_scale,
+        method=method,
+        modulus=modulus,
+    )
+    theta = frame["theta"]
+    phi = frame["phi"]
+    digits = frame["strand_digits"]
+    labels = frame["labels"]
+    by_digit = {int(d): i for i, d in enumerate(digits)}
+
+    fig = plt.figure(figsize=figsize)
+    ax = fig.add_subplot(111, projection="3d")
+    wire_color = "black" if style == "dark" else "#1a1a1a"
+    _draw_torus_wireframe(
+        ax,
+        R,
+        r,
+        color=wire_color,
+        linewidth=0.45,
+        alpha=0.22,
+        n_u=48,
+        n_v=24,
+        rstride=2,
+        cstride=2,
+    )
+
+    span = float(theta[-1] - theta[0]) if theta.size else 0.0
+    poloidal_turns = abs(phi_scale * span) / TWO_PI
+    n_line = int(max(96, min(2400, poloidal_turns * 28 + 1)))
+    if theta.size >= 2:
+        theta_line = np.linspace(float(theta[0]), float(theta[-1]), n_line)
+    else:
+        theta_line = theta.copy()
+
+    circuit_color = "#9fb6d0" if style == "dark" else "#4a5568"
+    circuit_plotted = False
+    for digit in VORTEX_CYCLE:
+        if digit not in by_digit:
+            continue
+        phase = vortex_digit_angle(digit)
+        hx, hy, hz = _torus_embed(theta_line, phase + phi_scale * theta_line, R, r)
+        ax.plot(
+            hx,
+            hy,
+            hz,
+            color=circuit_color,
+            linewidth=0.85,
+            alpha=0.55,
+            zorder=2,
+            label="1-2-4-8-7-5 windings" if not circuit_plotted else None,
+        )
+        circuit_plotted = True
+
+    # Poloidal axis: a hoop through the tube at each control station.
+    hoop_phi = np.linspace(0.0, TWO_PI, 180)
+    for digit in TRINITY_CYCLE:
+        station = vortex_digit_angle(digit)
+        color = TRINITY_HIGHLIGHT[digit]
+        hx, hy, hz = _torus_embed(np.full(hoop_phi.shape, station), hoop_phi, R, r)
+        ax.plot(
+            hx,
+            hy,
+            hz,
+            color=color,
+            linewidth=1.35,
+            linestyle=(0, (3.0, 1.6)),
+            alpha=0.95,
+            zorder=3,
+        )
+        if digit not in by_digit:
+            continue
+        wx, wy, wz = _torus_embed(theta_line, station + phi_scale * theta_line, R, r)
+        ax.plot(
+            wx,
+            wy,
+            wz,
+            color=color,
+            linewidth=2.05,
+            alpha=0.95,
+            zorder=4,
+            label=f"{digit} poloidal control",
+        )
+
+    vmin, vmax = _label_vmin_vmax(labels, modulus, method=method)
+    cmap = label_colormap(modulus, method=method)
+    scatter = None
+    for digit, row in by_digit.items():
+        px, py, pz = _torus_embed(theta, phi[row], R, r)
+        on_axis = digit in TRINITY_DIGITS
+        scatter = ax.scatter(
+            px,
+            py,
+            pz,
+            c=labels,
+            cmap=cmap,
+            vmin=vmin,
+            vmax=vmax,
+            s=28 if on_axis else 14,
+            alpha=0.95,
+            edgecolors="white",
+            linewidths=0.35,
+            depthshade=True,
+            zorder=6 if on_axis else 5,
+        )
+    if scatter is not None:
+        cbar = fig.colorbar(scatter, ax=ax, shrink=0.62, pad=0.08)
+        if method == "paired":
+            cbar.set_label(f"paired (dr, k%{modulus})")
+        elif _uses_classic_digits(modulus, method):
+            cbar.set_label("orbit label")
+            cbar.set_ticks(range(1, 10))
+        else:
+            cbar.set_label(f"label mod {modulus}")
+
+    ax.set_xlabel("X  (toroidal)", labelpad=8)
+    ax.set_ylabel("Y  (toroidal)", labelpad=8)
+    ax.set_zlabel("Z  (poloidal)", labelpad=8)
+    ax.set_title(
+        f"Rodin coil · 9 windings · 3-6-9 poloidal control\n"
+        f"θ = k·{step:.4f} · φ = station + {phi_scale:g}·θ · "
+        f"points = {method} · m = {modulus} · n = {num_steps}",
+        pad=16,
+        fontsize=12,
+    )
+    ax.view_init(elev=elev, azim=azim)
+    ax.grid(False)
+    for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+        axis.pane.fill = False
+        axis.pane.set_edgecolor(colors_meta["grid"])
+        try:
+            axis.pane.set_alpha(0.0)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        ax.set_box_aspect((1, 1, r / (R + r)))
+    except Exception:  # noqa: BLE001 — older matplotlib
+        pass
+    handles, legend_labels = ax.get_legend_handles_labels()
+    if handles:
+        ax.legend(
+            handles,
+            legend_labels,
+            loc="upper left",
+            fontsize=8,
+            framealpha=0.35,
+        )
+
+    fig.tight_layout()
+    if save_path is not None:
+        path = Path(save_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(
+            path,
+            dpi=200,
+            bbox_inches="tight",
+            facecolor=fig.get_facecolor(),
+        )
+        print(f"Saved Rodin coil → {path}")
     return fig
 
 

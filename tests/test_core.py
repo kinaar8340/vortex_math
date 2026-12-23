@@ -56,8 +56,10 @@ from src.core import (
     resonance_scan,
     short_cycle_resonance_rank,
     step_radians_for,
+    rodin_coil_windings,
     trinity_related_sequence,
     unpack_paired_label,
+    vortex_digit_angle,
     vortex_doubling_sequence,
     vortex_number_circle_coords,
 )
@@ -372,6 +374,82 @@ class TestVortexLayout:
         assert len(edges) == 6
         assert edges[0] == (1, 2)
         assert edges[-1] == (5, 1)
+
+    def test_digit_angle_matches_rim(self):
+        coords = vortex_number_circle_coords(radius=1.0)
+        assert vortex_digit_angle(1) == pytest.approx(math.pi / 2)
+        for digit, (x, y) in coords.items():
+            angle = vortex_digit_angle(digit)
+            assert math.cos(angle) == pytest.approx(x)
+            assert math.sin(angle) == pytest.approx(y)
+
+    def test_trinity_stations_are_a_third_turn_apart(self):
+        def circ_dist(a: float, b: float) -> float:
+            d = (a - b) % TWO_PI
+            return min(d, TWO_PI - d)
+
+        for left, right in ((3, 6), (6, 9), (9, 3)):
+            assert circ_dist(vortex_digit_angle(left), vortex_digit_angle(right)) == pytest.approx(
+                TWO_PI / 3
+            )
+        control = {round(vortex_digit_angle(d) % TWO_PI, 8) for d in TRINITY_CYCLE}
+        for digit in VORTEX_CYCLE:
+            assert round(vortex_digit_angle(digit) % TWO_PI, 8) not in control
+
+    def test_digit_angle_rejects_non_rim(self):
+        with pytest.raises(ValueError):
+            vortex_digit_angle(0)
+        with pytest.raises(ValueError):
+            vortex_digit_angle(10)
+
+
+class TestRodinCoil:
+    def test_strands_share_the_orbit_and_the_control_frame(self):
+        step = 0.5
+        frame = rodin_coil_windings(
+            6,
+            step_radians=step,
+            phi_scale=3.0,
+            method="doubling_cycle",
+            modulus=9,
+        )
+        assert frame["strand_digits"] == tuple(range(1, 10))
+        assert frame["control_digits"] == TRINITY_CYCLE
+        assert frame["theta"].shape == (6,)
+        assert frame["phi"].shape == (9, 6)
+        assert np.allclose(frame["theta"], np.arange(6) * step)
+        # Unwrapped: three steps of 9/π already pass 2π, so the coil
+        # parameter is not the wrapped circle angle.
+        long = rodin_coil_windings(4, step_radians=DEFAULT_STEP_RADIANS)
+        assert long["theta"][3] == pytest.approx(3 * DEFAULT_STEP_RADIANS)
+        assert long["theta"][3] > TWO_PI
+
+        labels = labels_for_orbit(6, step, method="doubling_cycle", modulus=9)
+        assert np.array_equal(frame["labels"], labels)
+
+        index = {d: i for i, d in enumerate(frame["strand_digits"])}
+        base = frame["phi"][index[3]]
+        for digit in frame["strand_digits"]:
+            delta = vortex_digit_angle(digit) - vortex_digit_angle(3)
+            assert np.allclose(frame["phi"][index[digit]] - base, delta)
+            assert np.allclose(
+                frame["phi"][index[digit]],
+                vortex_digit_angle(digit) + 3.0 * frame["theta"],
+            )
+
+    def test_zero_pitch_freezes_the_poloidal_station(self):
+        frame = rodin_coil_windings(5, step_radians=1.0, phi_scale=0.0, strand_digits=(3, 6, 9))
+        assert frame["strand_digits"] == (3, 6, 9)
+        for row, digit in enumerate(frame["strand_digits"]):
+            assert np.allclose(frame["phi"][row], vortex_digit_angle(digit))
+
+    def test_rejects_empty_coil(self):
+        with pytest.raises(ValueError):
+            rodin_coil_windings(0)
+        with pytest.raises(ValueError):
+            rodin_coil_windings(4, strand_digits=())
+        with pytest.raises(ValueError):
+            rodin_coil_windings(4, strand_digits=(0,))
 
 
 # Periods, entry points, and ×2 lengths locked against the known table.
